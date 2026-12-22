@@ -1,0 +1,103 @@
+// Copyright 2026 The hickory-proto-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Fixed DNS header, starting at the ID. All counts are untrusted.
+#![targets("x86_64-linux")]
+#![total]
+
+use std::marker::Model;
+
+#[derive(Clone, Copy)]
+pub struct Header {
+    pub id: u16,
+    pub response: bool,
+    pub op_code: u8,
+    pub authoritative: bool,
+    pub truncation: bool,
+    pub recursion_desired: bool,
+    pub recursion_available: bool,
+    pub authentic_data: bool,
+    pub checking_disabled: bool,
+    pub response_code: u8,
+    pub queries: u16,
+    pub answers: u16,
+    pub authorities: u16,
+    pub additionals: u16,
+}
+
+impl Model for Header {
+    ghost Value = { specs.Header };
+    ghost Header = {
+        λ id response op_code authoritative truncation recursion_desired recursion_available
+          authentic_data checking_disabled response_code queries answers authorities additionals.
+        record {
+            id = id;
+            response = response;
+            op_code = op_code;
+            authoritative = authoritative;
+            truncation = truncation;
+            recursion_desired = recursion_desired;
+            recursion_available = recursion_available;
+            authentic_data = authentic_data;
+            checking_disabled = checking_disabled;
+            response_code = response_code;
+            queries = queries;
+            answers = answers;
+            authorities = authorities;
+            additionals = additionals
+        }
+    };
+}
+
+impl Header {
+    /// Decode a prefix. Ignore Z and any bytes after the header.
+    pub fn read(input: &[u8]) -> Option<Header>
+        ensures { result ≡ specs.read input.now }
+    {
+        if input.len() < 12 { return None; }
+        let a = input[2];
+        let b = input[3];
+        Some(Header {
+            id: u16::from_be_bytes([input[0], input[1]]),
+            response: a >= 128,
+            op_code: a / 8 % 16,
+            authoritative: a / 4 % 2 == 1,
+            truncation: a / 2 % 2 == 1,
+            recursion_desired: a % 2 == 1,
+            recursion_available: b >= 128,
+            authentic_data: b / 32 % 2 == 1,
+            checking_disabled: b / 16 % 2 == 1,
+            response_code: b % 16,
+            queries: u16::from_be_bytes([input[4], input[5]]),
+            answers: u16::from_be_bytes([input[6], input[7]]),
+            authorities: u16::from_be_bytes([input[8], input[9]]),
+            additionals: u16::from_be_bytes([input[10], input[11]]),
+        })
+    }
+
+    /// Emit exactly twelve bytes. Only the low four bits of each code fit.
+    pub fn emit(self) -> [u8; 12]
+        ensures wire { result ≡ specs.emit self }
+        ensures reads { specs.read result ≡ Some (specs.normalized self) }
+    {
+        let a = self.response as u8 * 128 + self.op_code % 16 * 8
+            + self.authoritative as u8 * 4 + self.truncation as u8 * 2 + self.recursion_desired as u8;
+        let b = self.recursion_available as u8 * 128 + self.authentic_data as u8 * 32
+            + self.checking_disabled as u8 * 16 + self.response_code % 16;
+        let id = self.id.to_be_bytes();
+        let q = self.queries.to_be_bytes();
+        let an = self.answers.to_be_bytes();
+        let ns = self.authorities.to_be_bytes();
+        let ar = self.additionals.to_be_bytes();
+        [id[0], id[1], a, b, q[0], q[1], an[0], an[1], ns[0], ns[1], ar[0], ar[1]]
+    }
+
+    /// Necessary size check for ordinary questions and resource records.
+    /// Passing says nothing about the validity of those records.
+    pub fn fits_minimum(self, packet_len: usize) -> bool
+        ensures { result ≡ leb (specs.minimum self) packet_len }
+    {
+        let records = self.answers as usize + self.authorities as usize + self.additionals as usize;
+        12 + 5 * self.queries as usize + 11 * records <= packet_len
+    }
+}

@@ -1,0 +1,26 @@
+// Copyright 2026 The hickory-proto-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+#![targets("x86_64-linux")]
+
+use hickory_proto::Header;
+ghost { use Rattle.hickory_proto.specs as dns };
+
+#[total]
+pub fn roundtrip(header: Header) -> Option<Header>
+    ensures { result ≡ Some (dns.normalized header) }
+{
+    Header::read(&header.emit())
+}
+
+#[unconfined]
+fn main() {
+    let packet = [0x12u8, 0x34, 0x81, 0xe3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1];
+    let h = Header::read(&packet).unwrap();
+    assert!(h.id == 0x1234 && h.response && h.authentic_data);
+    assert!(h.queries == 1 && h.response_code == 3);
+    assert!(h.fits_minimum(packet.len()));
+    assert!(!h.fits_minimum(16));
+    assert!(h.emit()[3] == 0xa3);
+    println!("{}", roundtrip(h).unwrap().id);
+}

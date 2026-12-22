@@ -1,0 +1,73 @@
+-- Copyright 2026 The hickory-proto-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- RFC 1035 section 4.1.1 and the AD and CD bits. A header occupies the
+-- first twelve bytes of a DNS message. No records are decoded here.
+pub mod Laws
+from native.List use get_or
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], ◌∷◌, cond, eqb, length, ltb, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+pub record Header : Type 0 where
+  pub id : ℕ
+  pub response : Bool
+  pub op_code : ℕ
+  pub authoritative : Bool
+  pub truncation : Bool
+  pub recursion_desired : Bool
+  pub recursion_available : Bool
+  pub authentic_data : Bool
+  pub checking_disabled : Bool
+  pub response_code : ℕ
+  pub queries : ℕ
+  pub answers : ℕ
+  pub authorities : ℕ
+  pub additionals : ℕ
+
+abbrev pub word : Bytes → ℕ → ℕ
+word xs k = get_or xs k 0 * 256 + get_or xs (k + 1) 0
+
+abbrev pub bit : ℕ → ℕ → Bool
+bit x weight = eqb (x / weight % 2) 1
+
+-- Ignore Z (weight 64 of the second flag byte), as Hickory does.
+abbrev pub read : Bytes → Option Header
+read xs =
+    let a = get_or xs 2 0 in
+    let b = get_or xs 3 0 in
+    cond (ltb (length xs) 12) None (Some (record {
+        id = word xs 0; response = bit a 128; op_code = a / 8 % 16;
+        authoritative = bit a 4; truncation = bit a 2; recursion_desired = bit a 1;
+        recursion_available = bit b 128; authentic_data = bit b 32; checking_disabled = bit b 16;
+        response_code = b % 16;
+        queries = word xs 4; answers = word xs 6; authorities = word xs 8; additionals = word xs 10
+    }))
+
+abbrev pub first : Header → ℕ
+first h = cond h.response 128 0 + h.op_code % 16 * 8 + cond h.authoritative 4 0
+    + cond h.truncation 2 0 + cond h.recursion_desired 1 0
+
+abbrev pub second : Header → ℕ
+second h = cond h.recursion_available 128 0 + cond h.authentic_data 32 0
+    + cond h.checking_disabled 16 0 + h.response_code % 16
+
+abbrev pub emit : Header → Bytes
+emit h = [ h.id / 256, h.id % 256, first h, second h, h.queries / 256, h.queries % 256,
+    h.answers / 256, h.answers % 256, h.authorities / 256, h.authorities % 256,
+    h.additionals / 256, h.additionals % 256 ]
+
+abbrev pub normalized : Header → Header
+normalized h = record {
+    id = h.id; response = h.response; op_code = h.op_code % 16; authoritative = h.authoritative;
+    truncation = h.truncation; recursion_desired = h.recursion_desired; recursion_available = h.recursion_available;
+    authentic_data = h.authentic_data; checking_disabled = h.checking_disabled; response_code = h.response_code % 16;
+    queries = h.queries; answers = h.answers; authorities = h.authorities; additionals = h.additionals
+}
+
+-- A root name takes one byte. A question needs four more and a record
+-- needs ten more even with an empty payload (RFC 1035 sections 4.1.2–3).
+abbrev pub minimum : Header → ℕ
+minimum h = 12 + h.queries * 5 + (h.answers + h.authorities + h.additionals) * 11

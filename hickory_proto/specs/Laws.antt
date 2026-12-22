@@ -1,0 +1,21 @@
+-- Copyright 2026 The hickory-proto-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use Some, ℕ, None, [], ◌∷◌, ◌<◌, ◌*◌, ◌/◌, ◌%◌, ◌+◌, ◌++◌, ◌≡◌
+from Rattle.hickory_proto.specs use Header, Bytes, read, emit, normalized
+
+pub readback : (h : Header) (tail : Bytes) → read (emit h ++ tail) ≡ Some (normalized h)
+readback h tail = grind
+
+-- In the opposite direction, even unknown code points are preserved.
+-- The only wire bit the decoder forgets is Z, weight 64 in byte 3.
+
+abbrev pub rewrite_header : Bytes → Bytes
+rewrite_header xs = elim (read xs) [ None ↦ [] | Some h ↦ emit h ]
+
+pub clear_reserved : (i j a b q r s t u v w x : ℕ) (tail : Bytes) →
+    i < 256 → j < 256 → a < 256 → b < 256 → q < 256 → r < 256 →
+    s < 256 → t < 256 → u < 256 → v < 256 → w < 256 → x < 256 →
+    rewrite_header ([ i, j, a, b, q, r, s, t, u, v, w, x ] ++ tail) ≡
+        [ i, j, a, b / 128 * 128 + b % 64, q, r, s, t, u, v, w, x ]
+clear_reserved i j a b q r s t u v w x tail hi hj ha hb hq hr hs ht hu hv hw hx = grind
